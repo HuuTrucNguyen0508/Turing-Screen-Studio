@@ -1121,7 +1121,8 @@ class LayoutRenderer:
         if not rows:
             self._ink_text(ink, (0, baseline(28, 20, 14)), "Mounted storage unavailable", 14, alpha=INK2)
             return
-        columns = min(len(rows), max(1, (width + 24) // 208))
+        # A 132-pixel column still holds a name, a share and "631 of 800 GiB": four fit the 600-pixel sheet.
+        columns = min(len(rows), max(1, (width + 24) // 156))
         column = (width - 24 * (columns - 1)) // columns
         for index, row in enumerate(rows[:columns]):
             left = index * (column + 24)
