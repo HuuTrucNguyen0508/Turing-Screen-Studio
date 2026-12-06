@@ -86,13 +86,16 @@ def job(directory: Path, now: float) -> dict | None:
     touched = max(_number(state.get('updatedAt'), 0, math.inf, 0.0), _number(probe.get('at'), 0, math.inf, 0.0))
     if now - touched > IDLE_SECONDS:
         return None
-    current = next((s for s in steps if s.get('state') in ('blocked', 'active')), None)
+    # A blocked step outranks an earlier active one, as in the status summary.
+    current = (next((s for s in steps if s.get('state') == 'blocked'), None)
+               or next((s for s in steps if s.get('state') == 'active'), None))
     label = _text(current.get('label'), 100) if current else ''
     return {
         'label': label or _text(report.get('goal'), 100) or directory.name,
         'owner': _text(current.get('owner'), 24) if current else '',
         'blocked': bool(current) and current.get('state') == 'blocked',
-        'percent': math.floor(percent(steps, probe)),
+        # Rounded like the chat card, so 0.57 progress reads 57% on both.
+        'percent': min(100, math.floor(percent(steps, probe) + .5)),
         'touched': touched,
     }
 
@@ -111,10 +114,19 @@ class StatusLongJobs:
                 return [dict(row) for row in self.cached[1]]
             root = self.root or default_root()
             jobs = []
+            # Finished jobs keep their folders, so read the most recently touched ones first.
+            touched = []
             try:
-                directories = sorted((path for path in root.iterdir() if path.is_dir()), key=lambda p: p.name)[:MAX_DIRS]
+                entries = list(root.iterdir())
             except OSError:
-                directories = []
+                entries = []
+            for path in entries:
+                try:
+                    if path.is_dir():
+                        touched.append((path.stat().st_mtime, path))
+                except OSError:
+                    continue
+            directories = [path for _, path in sorted(touched, key=lambda item: item[0], reverse=True)[:MAX_DIRS]]
             for directory in directories:
                 row = job(directory, now)
                 if row:

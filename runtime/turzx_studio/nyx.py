@@ -196,7 +196,7 @@ def meter_cells(left: float, right: float) -> range:
 
 
 def paint_meter(card: Image.Image, origin: tuple[int, int], left: float, right: float, top: float,
-                fraction: float | None) -> None:
+                fraction: float | None, warn: bool = True) -> None:
     """A meter as lit cells, METER_ROWS cells tall, on the panel lattice.
 
     `left`, `right` and `top` are card coordinates of the column the meter belongs to; `origin`
@@ -207,7 +207,7 @@ def paint_meter(card: Image.Image, origin: tuple[int, int], left: float, right: 
     first_row = round((oy + top) / CELL)
     count = len(columns)
     lit = 0 if fraction is None else round(count * max(0.0, min(1.0, fraction)))
-    end = ROSE if fraction is not None and fraction > WARN_FROM else PALETTE["secondary"]
+    end = ROSE if warn and fraction is not None and fraction > WARN_FROM else PALETTE["secondary"]
     lit_size = CELL - LINE
     track = Image.new("L", (lit_size, lit_size), round(255 * TRACK))
     for index, column in enumerate(columns):

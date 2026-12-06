@@ -83,6 +83,23 @@ class StatusLongJobsTest(unittest.TestCase):
         self.assertEqual((jobs[0]['label'], jobs[0]['blocked']), ('Wait for approval', True))
         self.assertEqual((jobs[1]['label'], jobs[1]['owner']), ('Goal todo', ''))
 
+    def test_a_later_blocked_step_outranks_an_earlier_active_one(self):
+        self.write('both', steps=[{'label': 'Build', 'state': 'active'}, {'label': 'Approve deploy', 'state': 'blocked'}])
+        self.assertEqual((self.jobs()[0]['label'], self.jobs()[0]['blocked']), ('Approve deploy', True))
+
+    def test_percent_rounds_like_the_chat_card(self):
+        self.write('point57', steps=[{'label': 'A', 'state': 'active', 'progress': .57}])
+        self.write('twothirds', steps=[{'label': 'A', 'state': 'done'}, {'label': 'B', 'state': 'done'},
+                                       {'label': 'C', 'state': 'todo'}], updated=NOW - 120)
+        self.assertEqual([job['percent'] for job in self.jobs()], [57, 67])
+
+    def test_many_old_folders_never_hide_a_new_job(self):
+        for index in range(70):
+            self.write(f'a-old-{index:02d}', finishedAt=NOW - 600)
+            os.utime(self.root / f'a-old-{index:02d}', (1_000_000_000, 1_000_000_000))
+        self.write('z-running')
+        self.assertEqual([job['label'] for job in self.jobs()], ['Build'])
+
     def test_missing_root_and_cache(self):
         self.assertEqual(StatusLongJobs(self.root / 'absent').snapshot(), [])
         collector = StatusLongJobs(self.root, clock=lambda: self.clock)
@@ -98,7 +115,7 @@ class StatusLongJobsTest(unittest.TestCase):
 
 
 class ThreadsPayloadTest(unittest.TestCase):
-    widget = {'settings': {'source': 't3-threads', 'label': 'Threads'}}
+    widget = {'settings': {'source': 't3-threads', 'label': 'Threads', 'style': 'rows'}}
 
     def content(self, jobs, activity=None):
         return dashboard_content(self.widget, DashboardStats(None, activity, jobs=jobs), now=NOW)
@@ -114,6 +131,12 @@ class ThreadsPayloadTest(unittest.TestCase):
         rows = dashboard_rows(self.content(jobs)['detail'])['jobs']
         self.assertEqual([row['label'] for row in rows], ['Job 0', 'Job 1'])
         self.assertEqual(rows[0]['percent'], 0)
+
+    def test_only_the_rows_style_carries_jobs(self):
+        card = {'settings': {'source': 't3-threads', 'label': 'Threads'}}
+        jobs = [{'label': 'Build', 'percent': 5}]
+        self.assertEqual(dashboard_content(card, DashboardStats(None, jobs=jobs), now=NOW),
+                         dashboard_content(card, DashboardStats(None, jobs=[]), now=NOW))
 
     def test_no_jobs_leaves_the_payload_unchanged(self):
         self.assertEqual(self.content(None), self.content([]))
@@ -142,6 +165,19 @@ class SheetRowsTest(unittest.TestCase):
             for expected in ('Build it', '57%', 'Neon', 'Wait', 'Blocked', 'A thread'):
                 self.assertIn(expected, labels)
             self.assertLess(labels.index('Build it'), labels.index('A thread'))
+
+    def test_nyx_job_meter_never_turns_rose(self):
+        from PIL import Image
+        images = []
+        for warn in (True, False):
+            card = Image.new('RGB', (200, 40))
+            nx.paint_meter(card, (0, 0), 0, 160, 8, .95, warn)
+            images.append(card.tobytes())
+        self.assertNotEqual(*images)
+        jobs = [{'label': 'Nearly', 'owner': '', 'blocked': False, 'percent': 95}]
+        with mock.patch.object(nx, 'paint_meter', wraps=nx.paint_meter) as meter:
+            self.drawn(jobs, nx.PALETTE)
+        self.assertIn(False, [call.args[6] if len(call.args) > 6 else call.kwargs.get('warn', True) for call in meter.call_args_list])
 
     def test_without_jobs_the_slot_is_unchanged(self):
         self.assertEqual(self.drawn(None), self.drawn([]))

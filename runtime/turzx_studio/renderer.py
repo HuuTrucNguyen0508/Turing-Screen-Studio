@@ -1179,9 +1179,11 @@ class LayoutRenderer:
             top = 30 + index * 32
             self._ink_text(ink, (0, baseline(top, 24, 15)), self._fit(draw, job["label"], "sans", 15, meter_left - 16), 15)
             fraction = job["percent"] / 100
+            # Near done is good news, not a usage warning: no rose end on Nyx.
             y = top + meter_top
             self._meter(ink, (meter_left, y, meter_right, y + SHEET_METER),
-                        (meter_left, y, meter_left + round((meter_right - meter_left) * fraction), y + SHEET_METER), fraction)
+                        (meter_left, y, meter_left + round((meter_right - meter_left) * fraction), y + SHEET_METER), fraction,
+                        warn=False)
             figure = "Blocked" if job["blocked"] else f"{job['percent']}%"
             self._ink_text(ink, (status_x, baseline(top, 24, 14)), figure, 14, alpha=INK2, anchor="rs")
             if job["owner"]:
@@ -1202,11 +1204,11 @@ class LayoutRenderer:
             self._ink_text(ink, (width, baseline(top, 24, 14)), self._fit(draw, provider, "sans", 14, provider_room), 14, alpha=INK2, anchor="rs")
 
     def _meter(self, ink: Ink, track: tuple[float, float, float, float],
-               fill: tuple[float, float, float, float] | None, fraction: float | None) -> None:
+               fill: tuple[float, float, float, float] | None, fraction: float | None, warn: bool = True) -> None:
         """Frost's 6 px meter: the track at TRACK, then the fill. Nyx lights cells instead,
         two cells tall on the panel lattice, from the track's column and top."""
         if self._nyx:
-            nx.paint_meter(ink.card, self._origin, track[0], track[2], track[1], fraction)
+            nx.paint_meter(ink.card, self._origin, track[0], track[2], track[1], fraction, warn)
             return
         ink.bar(track, TRACK)
         if fill is not None:

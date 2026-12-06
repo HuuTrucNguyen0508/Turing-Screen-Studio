@@ -70,7 +70,8 @@ def dashboard_content(widget, stats=None, *, now=None):
                              'status': clean(row.get('status'), 24)})
         payload = {'working': working, 'threads': rows,
                    'note': 'Live T3 activity' if working is not None else clean(snapshot.get('note')) or 'T3 activity unavailable'}
-        jobs = status_jobs(getattr(stats, 'status_jobs', None))
+        # Only the rows style draws jobs; elsewhere they would only cost repaints.
+        jobs = status_jobs(getattr(stats, 'status_jobs', None)) if settings.get('style') == 'rows' else []
         if jobs:
             payload['jobs'] = jobs
         if working is not None:
