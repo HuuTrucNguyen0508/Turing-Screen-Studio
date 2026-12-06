@@ -26,6 +26,7 @@ from .usage_display import USAGE_SOURCES, UsageStats
 from .activity import T3Activity
 from .now_playing import NowPlaying
 from .games import GameResources
+from .status_long import StatusLongJobs
 from .dashboard_display import DASHBOARD_SOURCES, DashboardStats, dashboard_content
 from .live import LiveHistory, HistoryStats
 from .usb_ownership import open_claimed_device
@@ -106,8 +107,10 @@ class RuntimeIntegration:
         self.usage_refresh = UsageRefresher(Path.home(), token_path(self.paths.state_dir), self.usage.expire)
         self.activity = T3Activity()
         self.games = GameResources(self.paths.state_dir / 'game-timers.json')
+        self.status_long = StatusLongJobs()
         self.activity_snapshot = None
         self.games_snapshot = None
+        self.jobs_snapshot = None
         self.now_playing = NowPlaying()
         self.playing_snapshot = None
         self.usb_device = None
@@ -223,9 +226,9 @@ class RuntimeIntegration:
                         if owner.usage_snapshot is not None:
                             display_stats = UsageStats(display_stats, owner.usage_snapshot)
                         if (owner.activity_snapshot is not None or owner.games_snapshot is not None
-                                or owner.playing_snapshot is not None):
+                                or owner.playing_snapshot is not None or owner.jobs_snapshot):
                             display_stats = DashboardStats(display_stats, owner.activity_snapshot, owner.games_snapshot,
-                                                           owner.playing_snapshot)
+                                                           owner.playing_snapshot, owner.jobs_snapshot)
                         frame = self.layout.render(owner.document, stats=display_stats, palette=owner.palette)
                         owner.rendered_layout = True
                         owner.rendered_revision = rendered_revision
@@ -277,6 +280,7 @@ class RuntimeIntegration:
                 key = (*key, owner.ground.signature())
             sources = {widget['settings'].get('source') for widget in owner.document['widgets']} if owner.document else set()
             owner.activity_snapshot = dashboard_snapshot(owner.activity) if 't3-threads' in sources else None
+            owner.jobs_snapshot = dashboard_snapshot(owner.status_long) if 't3-threads' in sources else None
             owner.games_snapshot = dashboard_snapshot(owner.games) if 'game-resources' in sources else None
             # The fog weather block also shows what's playing; a new track or a pause redraws the frame.
             fog = owner.document and any(widget['type'] == 'weather' and widget['settings'].get('style') == 'block'
@@ -285,7 +289,7 @@ class RuntimeIntegration:
             if owner.playing_snapshot is not None:
                 key = (*key, json.dumps(owner.playing_snapshot, sort_keys=True))
             if sources.intersection(DASHBOARD_SOURCES):
-                transient = DashboardStats(None, owner.activity_snapshot, owner.games_snapshot)
+                transient = DashboardStats(None, owner.activity_snapshot, owner.games_snapshot, jobs=owner.jobs_snapshot)
                 displayed = [dashboard_content(widget, transient) for widget in owner.document['widgets']
                              if widget['settings'].get('source') in DASHBOARD_SOURCES]
                 key = (*key, hashlib.sha256(json.dumps(displayed, sort_keys=True).encode()).hexdigest())

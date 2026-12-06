@@ -1149,27 +1149,44 @@ class LayoutRenderer:
             self._ink_text(ink, (left, baseline(98, 20, 14)), self._fit(draw, f"{busy} active", "sans", 14, column), 14, alpha=INK2)
 
     def _sheet_threads(self, ink: Ink, draw: ImageDraw.ImageDraw, width: int, height: int, settings: dict) -> None:
-        """Threads: a title with the working count, then one line per thread. Without activity data
-        it says so once and shows no count."""
+        """Threads: a title with the working count, then one line per running status-long job and
+        one per thread. Without activity data it says so once and shows no count."""
         data = dashboard_rows(settings["detail"])
         title_width = self._ink_text(ink, (0, baseline(0, 20, 15)), self._fit(draw, settings["label"], "medium", 15, width / 2), 15, "medium")
         capacity = max(0, (height - 30 + 8) // 32)
+        jobs = data["jobs"][:capacity]
         threads = data["threads"]
-        shown = threads[:capacity]
+        shown = threads[:capacity - len(jobs)]
         if data["working"] is not None:
             self._ink_text(ink, (max(76, title_width + 16), baseline(0, 20, 14)), f"{data['working']} working", 14, alpha=INK2)
         # The collector lists a bounded number of threads; the working count can be larger.
         hidden = max(len(threads), data["working"] or 0) - len(shown)
-        if hidden > 0 and shown:
+        if hidden > 0 and (shown or jobs):
             self._ink_text(ink, (width, baseline(0, 20, 14)), f"{hidden} more in T3", 14, alpha=INK2, anchor="rs")
         statuses = {"running": "Working", "waiting_approval": "Needs approval", "waiting_input": "Needs input", "waiting": "Waiting"}
         providers = {"codex-pro": "Codex Pro", "codex": "Codex", "claudeAgent": "Claude", "cursor": "Cursor"}
-        if not shown and capacity:
+        if not shown and not jobs and capacity:
             empty = "Thread activity unavailable" if data["working"] is None else "No threads working"
             self._ink_text(ink, (0, baseline(30, 24, 14)), empty, 14, alpha=INK2)
         # Rubik is wider than Fira: Nyx gives the provider column room for "Codex Pro".
         status_x, provider_room = (width - 100, 88) if self._nyx else (width - 90, 70)
-        for index, row in enumerate(shown):
+        # A job's meter sits where a thread's status word would, ending before its percent or
+        # "Blocked". Nyx's two-cell meter is taller than Frost's 6 px bar, so it starts higher.
+        meter_right = status_x - 64
+        meter_left = meter_right - 96
+        meter_top = 4 if self._nyx else 9
+        for index, job in enumerate(jobs):
+            top = 30 + index * 32
+            self._ink_text(ink, (0, baseline(top, 24, 15)), self._fit(draw, job["label"], "sans", 15, meter_left - 16), 15)
+            fraction = job["percent"] / 100
+            y = top + meter_top
+            self._meter(ink, (meter_left, y, meter_right, y + SHEET_METER),
+                        (meter_left, y, meter_left + round((meter_right - meter_left) * fraction), y + SHEET_METER), fraction)
+            figure = "Blocked" if job["blocked"] else f"{job['percent']}%"
+            self._ink_text(ink, (status_x, baseline(top, 24, 14)), figure, 14, alpha=INK2, anchor="rs")
+            if job["owner"]:
+                self._ink_text(ink, (width, baseline(top, 24, 14)), self._fit(draw, job["owner"], "sans", 14, provider_room), 14, alpha=INK2, anchor="rs")
+        for index, row in enumerate(shown, start=len(jobs)):
             top = 30 + index * 32
             self._ink_text(ink, (0, baseline(top, 24, 15)), self._fit(draw, row["title"], "sans", 15, min(400, width - 200)), 15)
             status = statuses.get(row["status"], "Waiting")

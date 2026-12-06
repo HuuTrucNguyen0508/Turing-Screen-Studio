@@ -28,6 +28,7 @@ from turzx_studio.widget_templates import WidgetTemplates, validate_templates, t
 from turzx_studio.usage import UsageCollector
 from turzx_studio.usage_display import USAGE_SOURCES, UsageStats
 from turzx_studio.activity import T3Activity
+from turzx_studio.status_long import StatusLongJobs
 from turzx_studio.games import GameResources, GameRevisionConflict, GameStateUnavailable
 from turzx_studio.dashboard_display import DASHBOARD_SOURCES, DashboardStats
 from turzx_studio.live import MAX_AGE, source_diagnostics, snapshot_stats, validate_snapshot
@@ -151,6 +152,7 @@ class StudioApplication:
         self.seed_error: str | None = None
         self.usage = UsageCollector()
         self.activity = T3Activity()
+        self.status_long = StatusLongJobs()
         self.games = GameResources(self.paths.state_dir / 'game-timers.json')
         try:
             with self.layout_lock, layout_write_lock(self.paths):
@@ -430,7 +432,8 @@ class StudioApplication:
                     if sources.intersection(DASHBOARD_SOURCES):
                         stats = DashboardStats(stats,
                             self.activity.snapshot() if 't3-threads' in sources else None,
-                            self.games.snapshot() if 'game-resources' in sources else None)
+                            self.games.snapshot() if 'game-resources' in sources else None,
+                            jobs=self.status_long.snapshot() if 't3-threads' in sources else None)
                 image = self.renderer.render(document, stats=stats, palette=colors)
                 try:
                     output = BytesIO()

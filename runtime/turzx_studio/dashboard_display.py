@@ -70,6 +70,9 @@ def dashboard_content(widget, stats=None, *, now=None):
                              'status': clean(row.get('status'), 24)})
         payload = {'working': working, 'threads': rows,
                    'note': 'Live T3 activity' if working is not None else clean(snapshot.get('note')) or 'T3 activity unavailable'}
+        jobs = status_jobs(getattr(stats, 'status_jobs', None))
+        if jobs:
+            payload['jobs'] = jobs
         if working is not None:
             observed = clean(snapshot.get('observedAt'), 40)
             if observed:
@@ -101,12 +104,23 @@ def dashboard_content(widget, stats=None, *, now=None):
     return settings
 
 
+def status_jobs(value):
+    """Running status-long jobs, at most two: what each is on, who owns it, and its whole percent."""
+    rows = []
+    for row in value[:2] if isinstance(value, list) else []:
+        if isinstance(row, dict) and clean(row.get('label')):
+            rows.append({'label': clean(row.get('label')), 'owner': clean(row.get('owner'), 24),
+                         'blocked': row.get('blocked') is True, 'percent': whole(row.get('percent'), 100) or 0})
+    return rows
+
+
 class DashboardStats:
-    def __init__(self, parent, activity=None, games=None, playing=None):
+    def __init__(self, parent, activity=None, games=None, playing=None, jobs=None):
         self.parent = parent
         self.t3_activity = activity
         self.game_resources = games
         self.now_playing = playing
+        self.status_jobs = jobs
 
     def __getattr__(self, name):
         return getattr(self.parent, name, None)
@@ -129,7 +143,8 @@ def dashboard_rows(detail):
               'capacity': whole(row.get('capacity')), 'remaining': clean(row.get('remaining')),
               'status': clean(row.get('status'), 24), 'age': clean(row.get('age'), 24)}
              for row in input_games[:3] if isinstance(row, dict)] if isinstance(input_games, list) else []
-    return {'working': working, 'threads': threads, 'games': games, 'note': clean(value.get('note'))}
+    return {'working': working, 'threads': threads, 'games': games, 'jobs': status_jobs(value.get('jobs')),
+            'note': clean(value.get('note'))}
 
 
 def dashboard_geometry(width, height, source):
