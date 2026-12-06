@@ -47,7 +47,7 @@ class MovieTests(unittest.TestCase):
             flag = root / 'movie.json'
             movie = MovieMode(root, root / 'wallpaper', flag)
             self.assertFalse(movie.poll())
-            flag.write_text(json.dumps({'on': True, 'screens': ['DP-2'], 'restoreMode': ''}))
+            flag.write_text(json.dumps({'on': True, 'screens': ['DP-3'], 'restoreMode': ''}))
             self.assertTrue(movie.poll(), 'any screen in movie mode dims the panel')
             self.assertFalse(movie.monitor_dark, 'the side monitor stays lit while only the main one is dark')
             flag.write_text(json.dumps({'on': True, 'screens': ['DP-2', 'DP-3']}))

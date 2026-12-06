@@ -13,7 +13,7 @@ MOVIE_WALLPAPERS = (Path.home() / 'Pictures/Wallpapers/Folio/folio-charcoal-dark
 # Exact ddcutil detect --brief identity; resolve its current bus on each transition.
 MOVIE_MONITOR = 'AUS:VG27WQ:S6LMDW006081'
 # Its Hyprland connector, as the shell names screens in its movie flag
-MOVIE_SCREEN = 'DP-3'
+MOVIE_SCREEN = 'DP-2'
 MOVIE_BRIGHTNESS = 12
 MOVIE_INK = '#808080'
 
