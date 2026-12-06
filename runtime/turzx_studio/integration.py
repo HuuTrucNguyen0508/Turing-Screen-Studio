@@ -10,15 +10,23 @@ from pathlib import Path
 import struct
 import time
 
-from .layout import GAUGE_STYLES, WIDGET_TYPES, effective_palette
+from .layout import GAUGE_STYLES, METRIC_STYLES, WIDGET_TYPES, effective_palette
 from .renderer import LayoutRenderer, rendered_content
 from .watch import LayoutWatcher
+from .frost import ShellStyle
+from .nyx import NYX
+from .movie import MovieMode, MOVIE_MONITOR, render_movie
+from .movie_backlight import MovieBacklight
+from .ground import WallpaperGround
 from .storage import Paths, PaletteWatcher, atomic_write
 from .t3_refresh import UsageRefresher, token_path
 from .usage import UsageCollector
+from .disk_activity import DiskActivity
 from .usage_display import USAGE_SOURCES, UsageStats
 from .activity import T3Activity
+from .now_playing import NowPlaying
 from .games import GameResources
+from .status_long import StatusLongJobs
 from .dashboard_display import DASHBOARD_SOURCES, DashboardStats, dashboard_content
 from .live import LiveHistory, HistoryStats
 from .usb_ownership import open_claimed_device
@@ -74,8 +82,12 @@ def assert_usb_available() -> None:
 class RuntimeIntegration:
     def __init__(self, paths: Paths | None = None, scheme: Path | None = None):
         self.paths = paths or Paths()
+        self.movie = MovieMode(self.paths.state_dir)
+        self.movie_backlight = MovieBacklight(self.paths.state_dir, MOVIE_MONITOR)
         self.layouts = LayoutWatcher(self.paths.layout, panel=True)
-        self.scheme = PaletteWatcher(scheme or Path.home() / '.local/state/caelestia/scheme.json')
+        # Only the real scheme follows the shell's style; an injected scheme stays as given.
+        self.scheme = PaletteWatcher(scheme) if scheme else PaletteWatcher(
+            Path.home() / '.local/state/caelestia/scheme.json', ShellStyle(), ShellStyle(style=NYX))
         self.document = None
         self.palette = None
         self.frame_revision = None
@@ -90,13 +102,19 @@ class RuntimeIntegration:
         self.last_capture = 0.0
         self.status = {}
         self.usage = UsageCollector()
+        self.disk_activity = DiskActivity()
         self.usage_snapshot = None
         self.usage_refresh = UsageRefresher(Path.home(), token_path(self.paths.state_dir), self.usage.expire)
         self.activity = T3Activity()
         self.games = GameResources(self.paths.state_dir / 'game-timers.json')
+        self.status_long = StatusLongJobs()
         self.activity_snapshot = None
         self.games_snapshot = None
+        self.jobs_snapshot = None
+        self.now_playing = NowPlaying()
+        self.playing_snapshot = None
         self.usb_device = None
+        self.ground = WallpaperGround()
         self.live = LiveHistory()
         self.last_live_publish = 0.0
         self.live_identity = process_start(os.getpid())
@@ -107,6 +125,8 @@ class RuntimeIntegration:
                               supportedDesignTypes=['clock'],
                               supportedTrendWidgets=True,
                               supportedChrome=True,
+                              supportedSheet=True,
+                              supportedMetricStyles=list(METRIC_STYLES),
                               supportedStorageViews=['drives', 'partitions'],
                               supportedUsageSources=list(USAGE_SOURCES),
                               supportedDashboardSources=list(DASHBOARD_SOURCES),
@@ -180,7 +200,7 @@ class RuntimeIntegration:
         class Adapter:
             def __init__(self, font_dir, palette):
                 self.legacy = legacy_renderer(font_dir, palette=palette)
-                self.layout = LayoutRenderer(font_dir=font_dir)
+                self.layout = LayoutRenderer(font_dir=font_dir, ground=owner.ground)
 
             @property
             def palette(self):
@@ -194,14 +214,21 @@ class RuntimeIntegration:
                 owner.rendered_layout = False
                 owner.rendered_revision = None
                 owner.rendered_view = 'stats'
+                if owner.movie.active:
+                    owner.rendered_layout = True
+                    owner.rendered_revision = owner.frame_revision
+                    owner.render_error = None
+                    return render_movie()
                 if owner.document is not None:
                     try:
                         rendered_revision = owner.frame_revision
                         display_stats = HistoryStats(stats, owner.live.histories) if stats is not None else None
                         if owner.usage_snapshot is not None:
                             display_stats = UsageStats(display_stats, owner.usage_snapshot)
-                        if owner.activity_snapshot is not None or owner.games_snapshot is not None:
-                            display_stats = DashboardStats(display_stats, owner.activity_snapshot, owner.games_snapshot)
+                        if (owner.activity_snapshot is not None or owner.games_snapshot is not None
+                                or owner.playing_snapshot is not None or owner.jobs_snapshot):
+                            display_stats = DashboardStats(display_stats, owner.activity_snapshot, owner.games_snapshot,
+                                                           owner.playing_snapshot, owner.jobs_snapshot)
                         frame = self.layout.render(owner.document, stats=display_stats, palette=owner.palette)
                         owner.rendered_layout = True
                         owner.rendered_revision = rendered_revision
@@ -216,6 +243,8 @@ class RuntimeIntegration:
                 owner.rendered_layout = False
                 owner.rendered_revision = None
                 owner.rendered_view = 'speedtest'
+                if owner.movie.active:
+                    return self.render(None)
                 return self.legacy.render_speedtest(state)
 
         def dirty(*args, **kwargs):
@@ -236,15 +265,31 @@ class RuntimeIntegration:
             live = owner.scheme.poll()
             owner.palette = effective_palette(owner.document, live) if owner.document else None
             owner.frame_revision = owner.layouts.revision
-            owner.publish(view=kwargs.get('view', 'stats'),
+            movie_active = owner.movie.poll()
+            owner.movie_backlight.update(owner.movie.monitor_dark)
+            owner.publish(movieMode=owner.movie.mode(), movieActive=movie_active,
+                          view=kwargs.get('view', 'stats'),
                           error=owner.render_error or owner.transport_error or owner.layouts.error or owner.scheme.error)
+            if movie_active:
+                # Ignore all sensor, playback and second changes while watching a movie.
+                return ('movie', time.localtime()[:5])
             palette_key = hashlib.sha256(json.dumps(owner.palette, sort_keys=True).encode()).hexdigest()
             key = (legacy_dirty(*args, **kwargs), owner.frame_revision, palette_key)
+            if owner.document and owner.document.get('ground') == 'wallpaper':
+                # A new wallpaper changes the fog without changing the layout or palette.
+                key = (*key, owner.ground.signature())
             sources = {widget['settings'].get('source') for widget in owner.document['widgets']} if owner.document else set()
             owner.activity_snapshot = dashboard_snapshot(owner.activity) if 't3-threads' in sources else None
+            owner.jobs_snapshot = dashboard_snapshot(owner.status_long) if 't3-threads' in sources else None
             owner.games_snapshot = dashboard_snapshot(owner.games) if 'game-resources' in sources else None
+            # The fog weather block also shows what's playing; a new track or a pause redraws the frame.
+            fog = owner.document and any(widget['type'] == 'weather' and widget['settings'].get('style') == 'block'
+                                         for widget in owner.document['widgets'])
+            owner.playing_snapshot = dashboard_snapshot(owner.now_playing) if fog else None
+            if owner.playing_snapshot is not None:
+                key = (*key, json.dumps(owner.playing_snapshot, sort_keys=True))
             if sources.intersection(DASHBOARD_SOURCES):
-                transient = DashboardStats(None, owner.activity_snapshot, owner.games_snapshot)
+                transient = DashboardStats(None, owner.activity_snapshot, owner.games_snapshot, jobs=owner.jobs_snapshot)
                 displayed = [dashboard_content(widget, transient) for widget in owner.document['widgets']
                              if widget['settings'].get('source') in DASHBOARD_SOURCES]
                 key = (*key, hashlib.sha256(json.dumps(displayed, sort_keys=True).encode()).hexdigest())
@@ -261,7 +306,12 @@ class RuntimeIntegration:
                 owner.publish(t3UsageRefresh=owner.usage_refresh.status())
             if owner.document and any(widget['settings'].get('source') in USAGE_SOURCES or (widget['type'] == 'storage' and widget['settings'].get('source') == 'mounted-storage') for widget in owner.document['widgets']):
                 owner.usage_snapshot = owner.usage.snapshot()
-                return (*key, owner.usage_snapshot.get('readAt'))
+                key = (*key, owner.usage_snapshot.get('readAt'))
+                if any(widget['type'] == 'storage' and widget['settings'].get('style') == 'columns'
+                       for widget in owner.document['widgets']):
+                    # Storage columns show how busy each disk is now, which changes faster than the 60-second cache.
+                    key = (*key, owner.disk_activity.annotate(owner.usage_snapshot.get('mountedStorage')))
+                return key
             owner.usage_snapshot = None
             return key
 
@@ -315,6 +365,7 @@ class RuntimeIntegration:
             owner.frame_accepted = False
             owner.transport_error = None
             owner.response = None
+            brightness = owner.movie.brightness(brightness)
             ok, applied = legacy_write(lcd, frame, brightness, applied_brightness)
             response = owner.response
             changes = {'responseHex': response[:MAX_RESPONSE_BYTES].hex() if response is not None else None,
@@ -326,6 +377,7 @@ class RuntimeIntegration:
                 owner.invalidate_frame(connected=False, error=owner.transport_error, **changes)
                 return False, applied
             changes['connected'] = True
+            changes['brightness'] = applied
             if not owner.transport_ok or not owner.frame_accepted:
                 owner.transport_error = owner.transport_error or 'Panel upload acceptance unconfirmed: no frame reply observed'
                 owner.invalidate_frame(error=owner.transport_error, **changes)
@@ -333,13 +385,13 @@ class RuntimeIntegration:
             if rendered_layout and view == 'stats':
                 changes.update(appliedRevision=rendered_revision, error=owner.layouts.error or owner.scheme.error)
                 now = time.monotonic()
-                if rendered_revision != owner.status.get('frameRevision') or now - owner.last_capture >= 10:
+                if rendered_revision != owner.status.get('frameRevision') or owner.movie.active != owner.status.get('frameMovieActive') or now - owner.last_capture >= 10:
                     try:
                         from io import BytesIO
                         buffer = BytesIO()
                         frame.save(buffer, format='PNG')
                         atomic_write(owner.paths.frame, buffer.getvalue())
-                        changes.update(frameRevision=rendered_revision, frameTime=time.time())
+                        changes.update(frameRevision=rendered_revision, frameTime=time.time(), frameMovieActive=owner.movie.active)
                         owner.last_capture = now
                     except OSError as error:
                         changes['error'] = f'Panel frame capture unavailable: {error}'

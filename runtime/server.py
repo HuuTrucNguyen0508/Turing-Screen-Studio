@@ -16,6 +16,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from turzx_studio.layout import parse_layout, revision, serialize_layout, validate_layout
 from turzx_studio.renderer import LayoutRenderer
+from turzx_studio.frost import ShellStyle
+from turzx_studio.nyx import NYX
+from turzx_studio.ground import WallpaperGround
 from turzx_studio.storage import PaletteWatcher, Paths, atomic_write
 from turzx_studio.archives import archive_layout, layout_write_lock, list_archives, read_archive
 from turzx_studio.layout_library import (
@@ -25,6 +28,7 @@ from turzx_studio.widget_templates import WidgetTemplates, validate_templates, t
 from turzx_studio.usage import UsageCollector
 from turzx_studio.usage_display import USAGE_SOURCES, UsageStats
 from turzx_studio.activity import T3Activity
+from turzx_studio.status_long import StatusLongJobs
 from turzx_studio.games import GameResources, GameRevisionConflict, GameStateUnavailable
 from turzx_studio.dashboard_display import DASHBOARD_SOURCES, DashboardStats
 from turzx_studio.live import MAX_AGE, source_diagnostics, snapshot_stats, validate_snapshot
@@ -32,6 +36,14 @@ from turzx_studio.live import MAX_AGE, source_diagnostics, snapshot_stats, valid
 ROOT = Path(__file__).resolve().parent.parent
 MAX_BODY_BYTES = 1024 * 1024
 MAX_PREVIEW_PIXELS = 16_000_000
+
+
+def sheet_features(document: dict) -> bool:
+    """Whether a layout uses the sheet fields that older runtimes cannot draw."""
+    return 'ground' in document or any(
+        'frame' in widget or (widget['type'] in ('metric', 'weather') and 'style' in widget['settings'])
+        or (widget['type'] == 'storage' and widget['settings']['style'] == 'columns')
+        for widget in document['widgets'])
 
 
 class APIError(Exception):
@@ -127,10 +139,12 @@ class StudioApplication:
         self.paths = paths if paths is not None else Paths()
         self.widget_templates = WidgetTemplates(self.paths)
         self.dist = (Path(dist).expanduser() if dist is not None else ROOT / "dist").resolve()
-        self.palette = PaletteWatcher(scheme if scheme is not None else
-                                      Path.home() / ".local/state/caelestia/scheme.json")
+        # Only the real scheme follows the shell's style; an injected scheme stays as given.
+        self.palette = PaletteWatcher(scheme) if scheme is not None else PaletteWatcher(
+            Path.home() / ".local/state/caelestia/scheme.json", ShellStyle(), ShellStyle(style=NYX))
         self.renderer = LayoutRenderer(font_dir=Path(font_dir).expanduser() if font_dir is not None
-                                       else Path.home() / "Documents/turing-smart-screen-python/res/fonts")
+                                       else Path.home() / "Documents/turing-smart-screen-python/res/fonts",
+                                       ground=WallpaperGround())
         self.layout_lock = threading.RLock()
         self.library = LayoutLibrary(self.paths, ROOT / 'public/layout-presets.json')
         self.render_lock = threading.Lock()
@@ -138,6 +152,7 @@ class StudioApplication:
         self.seed_error: str | None = None
         self.usage = UsageCollector()
         self.activity = T3Activity()
+        self.status_long = StatusLongJobs()
         self.games = GameResources(self.paths.state_dir / 'game-timers.json')
         try:
             with self.layout_lock, layout_write_lock(self.paths):
@@ -194,6 +209,14 @@ class StudioApplication:
         except (OSError, ValueError, APIError):
             runtime = {}
         if isinstance(runtime, dict) and runtime_is_running(runtime):
+            if sheet_features(document) and runtime.get('supportedSheet') is not True:
+                raise APIError(409, 'The panel runtime needs an update before saving sheet layouts (wallpaper ground, frameless or glass widgets). Restart turzx-dashboard.service with the current Studio adapter; your draft and saved layout are intact.')
+            # Runtimes from before figures and totals advertised sheets but drew only thread rows.
+            metric_styles = runtime.get('supportedMetricStyles', ['rows'] if runtime.get('supportedSheet') is True else [])
+            if any(widget['type'] == 'metric' and 'style' in widget['settings'] and
+                   (not isinstance(metric_styles, list) or widget['settings']['style'] not in metric_styles)
+                   for widget in document['widgets']):
+                raise APIError(409, 'The panel runtime needs an update before saving these usage or thread styles. Restart turzx-dashboard.service with the current Studio adapter; your draft and saved layout are intact.')
             if 'chrome' in document and runtime.get('supportedChrome') is not True:
                 raise APIError(409, 'The panel runtime needs an update before saving header and footer options. Restart turzx-dashboard.service with the current Studio adapter; your draft and saved layout are intact.')
             supported = runtime.get('supportedWidgetTypes', ['metric', 'weather'])
@@ -409,7 +432,8 @@ class StudioApplication:
                     if sources.intersection(DASHBOARD_SOURCES):
                         stats = DashboardStats(stats,
                             self.activity.snapshot() if 't3-threads' in sources else None,
-                            self.games.snapshot() if 'game-resources' in sources else None)
+                            self.games.snapshot() if 'game-resources' in sources else None,
+                            jobs=self.status_long.snapshot() if 't3-threads' in sources else None)
                 image = self.renderer.render(document, stats=stats, palette=colors)
                 try:
                     output = BytesIO()

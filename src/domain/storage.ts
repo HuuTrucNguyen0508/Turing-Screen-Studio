@@ -17,9 +17,10 @@ export function storageRows(settings: StorageWidget['settings'], data: { mounts?
 export function storageRowName(row: StorageRow, filtered = false): string {
   if (!filtered) return [row.mount, ...row.aliases].join(' · ');
   const name = row.mount === '/' ? row.driveKind ?? 'System' : row.mount.split('/').at(-1) ?? row.mount;
-  return name.toLowerCase() === 'nvme' ? 'NVMe' : name.toLowerCase() === 'games' ? 'Games' : name;
+  const acronyms: Record<string, string> = { nvme: 'NVMe', ssd: 'SSD', hdd: 'HDD' };
+  return acronyms[name.toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1);
 }
-export function storageGeometry(width: number, height: number, style: 'bars' | 'table') {
+export function storageGeometry(width: number, height: number, style: 'bars' | 'table' | 'columns') {
   const table = style === 'table' && width >= 460;
   const start = table ? 96 : 80;
   const stride = table ? 46 : style === 'bars' ? 70 : 62;
