@@ -11,6 +11,10 @@ from turzx_studio.frost import ShellStyle, FACES
 from turzx_studio.storage import PaletteWatcher
 from turzx_studio.renderer import LayoutRenderer
 from turzx_studio.design import resolve_elements
+from turzx_studio.frost import FONT_DIR, ICON_FONT
+
+# These measure Frost's own faces; CI runners don't have them, and the DejaVu fallback sets different metrics.
+needs_fira = unittest.skipUnless(all((FONT_DIR / face).is_file() for face in FACES.values()), "Fira Sans is not installed")
 
 ROOT = Path(__file__).parents[2]
 
@@ -71,6 +75,7 @@ class MovieTests(unittest.TestCase):
             self.assertTrue(movie.poll())
             self.assertTrue(movie.monitor_dark)
 
+    @needs_fira
     def test_movie_pixels_are_black_and_grey_and_stable_within_minute(self):
         a = render_movie(datetime(2026, 11, 8, 22, 10, 1))
         b = render_movie(datetime(2026, 11, 8, 22, 10, 59))
@@ -84,6 +89,8 @@ class MovieTests(unittest.TestCase):
         self.assertGreaterEqual((luminance + .05) / .05, 4.5)
         self.assertLess(a.getbbox()[2], 1280)
 
+    @needs_fira
+    @unittest.skipUnless((FONT_DIR / ICON_FONT).is_file(), "Material Symbols is not installed")
     def test_frost_sheet_keeps_faces_glyphs_and_fits_clock_off_style(self):
         doc = json.loads((ROOT / 'layouts/frost-sheet.json').read_text())
         with TemporaryDirectory() as temp:

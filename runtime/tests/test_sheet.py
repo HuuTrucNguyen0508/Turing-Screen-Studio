@@ -16,6 +16,10 @@ from turzx_studio.renderer import LayoutRenderer
 from turzx_studio.dashboard_display import DashboardStats
 from turzx_studio.usage_display import UsageStats
 from server import sheet_features
+from turzx_studio.frost import FACES, FONT_DIR, ICON_FONT
+
+# These measure Frost's own faces; CI runners don't have them, and the DejaVu fallback sets different metrics.
+needs_fira = unittest.skipUnless(all((FONT_DIR / face).is_file() for face in FACES.values()), "Fira Sans is not installed")
 
 ROOT = Path(__file__).resolve().parents[2]
 SHEET = json.loads((ROOT / "layouts/frost-sheet.json").read_text())
@@ -113,6 +117,7 @@ class SheetRenderTests(unittest.TestCase):
         lit = [x for x in range(cpu["x"], cpu["x"] + cpu["width"]) if image.getpixel((x, meter_y))[0] > 200]
         self.assertEqual((min(lit), max(lit)), (cpu["x"], cpu["x"] + 91))
 
+    @needs_fira
     def test_weather_block_sits_centred_between_the_date_and_the_slab_bottom(self):
         stats = SimpleNamespace(weather_temp_c=7, weather_description="Mist", weather_city="Éragny",
                                 weather_feels_like_c=7, weather_humidity=93, weather_icon="50n")
@@ -267,6 +272,7 @@ class FrostRhythmTests(unittest.TestCase):
             self.assertGreaterEqual((top["height"] - 30 + 8) // 32, 4)
             self.assertLessEqual(top["y"] + top["height"], widget(layout, "sheet")["y"] + widget(layout, "sheet")["height"] - 10)
 
+    @needs_fira
     def test_clock_cap_line_sits_on_the_slabs_first_label_row(self):
         for layout in (SHEET, AI):
             with self.subTest(layout=layout["name"]):
@@ -277,6 +283,7 @@ class FrostRhythmTests(unittest.TestCase):
                 time_top = lit_rows(image, clock["x"], clock["x"] + 480, clock["y"], clock["y"] + 200)[0]
                 self.assertAlmostEqual(time_top, label, delta=1)
 
+    @needs_fira
     def test_weather_block_belongs_together_and_is_centred_below_the_date(self):
         for layout in (SHEET, AI):
             with self.subTest(layout=layout["name"]):
@@ -467,6 +474,7 @@ class UsageSheetTests(unittest.TestCase):
             self.assertIn(text, self.drawn)
         self.assertNotIn("Cursor", self.drawn)
 
+    @needs_fira
     def test_a_provider_without_a_cache_is_left_out_and_nothing_is_called_partial(self):
         # Cursor's scan entry is missing, as it has been since its subscription ended.
         self.render(usage_snapshot())
@@ -476,6 +484,7 @@ class UsageSheetTests(unittest.TestCase):
         self.assertFalse([text for text in self.drawn if text.startswith("Partial")], self.drawn)
         self.assertFalse(any(text.endswith("…") for text in self.drawn), self.drawn)
 
+    @needs_fira
     def test_a_provider_with_data_that_is_missing_makes_the_total_partial_without_truncating_facts(self):
         snapshot = usage_snapshot()
         snapshot["periods"]["last30days"]["providers"]["claude"].update(total=None, costUSD=None, costKind="unavailable")

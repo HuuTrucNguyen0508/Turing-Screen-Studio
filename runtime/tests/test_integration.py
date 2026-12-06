@@ -10,6 +10,10 @@ from launch_dashboard import install_adapter, publish_adapter_failure
 from turzx_studio.integration import MAX_RESPONSE_BYTES, RuntimeIntegration
 from turzx_studio.layout import parse_layout, revision, serialize_layout
 from turzx_studio.storage import Paths, atomic_write
+from turzx_studio.frost import FACES, FONT_DIR, ICON_FONT
+
+# These measure Frost's own faces; CI runners don't have them, and the DejaVu fallback sets different metrics.
+needs_fira = unittest.skipUnless(all((FONT_DIR / face).is_file() for face in FACES.values()), "Fira Sans is not installed")
 
 
 class LegacyRenderer:
@@ -55,6 +59,7 @@ class IntegrationTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    @needs_fira
     def test_movie_override_quiets_sources_and_restores_layout_and_brightness(self):
         original = self.paths.layout.read_bytes()
         self.owner.movie.set_mode('on')
